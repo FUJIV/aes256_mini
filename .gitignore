@@ -1,0 +1,36 @@
+# ---- simulation outputs (sim/run_xsim.sh) ----
+sim/work/
+sim/vectors.hex
+
+# ---- Vivado / xsim temporary files ----
+.Xil/
+xsim.dir/
+*.jou
+*.log
+*.pb
+*.wdb
+*.wcfg.bak
+*.backup.*
+*.str
+*.dcp
+*.rpt
+webtalk*
+usage_statistics_webtalk.*
+vivado_pid*.zip
+hs_err_pid*.log
+
+# ---- Verilator ----
+obj_dir/
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+
+# ---- editors / OS ----
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
