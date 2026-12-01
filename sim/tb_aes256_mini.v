@@ -46,19 +46,19 @@ module tb_aes256_mini;
   //---------------------------------------------------------------------------
   // Packed views of the DUT storage arrays for waveform viewing
   // (VCD cannot record unpacked arrays)
-  //   wv_state[8*n +: 8] = st_mem[n]  (n = SRL position, 0 = newest)
-  //   wv_key  [8*s +: 8] = key RAM slot s (even slots: ke_mem, odd: ko_mem)
+  //   wv_state[8*n +: 8] = u_state.srl[n]  (n = SRL position, 0 = newest)
+  //   wv_key  [8*s +: 8] = key RAM slot s  (even: u_key.ram_even, odd: u_key.ram_odd)
   //---------------------------------------------------------------------------
   wire [255:0] wv_state;
   wire [255:0] wv_key;
   genvar gv;
   generate
     for (gv = 0; gv < 32; gv = gv + 1) begin : g_wv
-      assign wv_state[8*gv +: 8] = dut.st_mem[gv];
+      assign wv_state[8*gv +: 8] = dut.u_state.srl[gv];
       if (gv % 2 == 0) begin : g_e
-        assign wv_key[8*gv +: 8] = dut.ke_mem[gv/2];
+        assign wv_key[8*gv +: 8] = dut.u_key.ram_even[gv/2];
       end else begin : g_o
-        assign wv_key[8*gv +: 8] = dut.ko_mem[gv/2];
+        assign wv_key[8*gv +: 8] = dut.u_key.ram_odd[gv/2];
       end
     end
   endgenerate
@@ -101,11 +101,11 @@ module tb_aes256_mini;
   // latency measurement (edge that samples the last beat -> edges raising valid)
   integer e_last, e_first_out, e_last_out;
   always @(posedge clk) begin
-    if (dk_valid && (dut.phase_r == 3'd0) && (dut.byte_r == 4'd15))
+    if (dut.load_beat && (dut.byte_idx == 4'd15))
       e_last <= cyc;
-    if (dut.final_a && dut.tap3 && (dut.byte_r == 4'd0))
+    if (dut.out_byte && (dut.byte_idx == 4'd0))
       e_first_out <= cyc;
-    if (dut.final_a && dut.tap3 && (dut.byte_r == 4'd15))
+    if (dut.out_byte && (dut.byte_idx == 4'd15))
       e_last_out <= cyc;
   end
 
