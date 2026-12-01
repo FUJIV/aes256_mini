@@ -3,26 +3,14 @@
 //   Area-optimized AES-256 encrypt / decrypt core (byte-serial).
 //   Target : AMD Spartan UltraScale+ (XCSUxxP)
 //
-//   Top level: wires the blocks together.  Data flow of one byte step:
+//   Top level: wires the blocks together.  The block diagram, control
+//   signals, phase sequence and per-tap timing are in doc/architecture.md.
 //
-//            d_in                     key_in
-//              | (LOAD)                 | (LOAD)
-//              v                        v
-//        +-----------+            +--------------+
-//   +--->| state SRL |            | key schedule |<-------------+
-//   |    +-----------+            +--------------+              |
-//   |          | state_byte              | key_byte             |
-//   |          |                         |                      |
-//   |          +--- tap 0/1 --+ +-- tap 2/3 ---+                |
-//   |          |              v v              |                |
-//   |          |             S-box --- sbox_out --- t value ----+
-//   |          |               |               |
-//   |          v               v               v  (AddRoundKey)
-//   |    +--------------------------------------------+
-//   |    | datapath : (Inv)MixColumns MAC + ARK       |
-//   |    +--------------------------------------------+
-//   |                          | result (tap 3)
-//   +--------------------------+-----------------> d_out_r (last round)
+//   Data flow of one byte step (tap 0..3)
+//     state_byte (u_state) / key_byte (u_key) -> sbox_in mux -> u_sbox
+//     sbox_out or state_byte -> u_dp (MixColumns MAC, AddRoundKey) -> result
+//     result -> state_in mux -> u_state (write back) and d_out_r
+//     sbox_out -> u_key (t value) -> key slot update
 //
 //   Blocks
 //     aes256_mini_ctrl     : phase / byte / tap / round counters and strobes

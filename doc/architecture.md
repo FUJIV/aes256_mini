@@ -1,0 +1,145 @@
+# aes256_mini アーキテクチャ
+
+RTL（`src/`）のブロック構成と、データ・制御の流れをまとめた資料です。
+図中の名前は RTL のインスタンス名・信号名そのままです。
+
+## 1. データフロー
+
+1 バイトの処理（4 サイクル = tap 0〜3）で、データがどのブロックを通るかを示します。
+太線は状態への書き戻し、点線は鍵の更新（その場での鍵展開）です。
+
+| インスタンス | モジュール | 役割 |
+|--------------|------------|------|
+| `u_ctrl`  | `aes256_mini_ctrl`     | シーケンサ（下の「2. 制御信号」） |
+| `u_state` | `aes256_mini_state`    | 状態シフトレジスタと読出し位置 |
+| `u_key`   | `aes256_mini_keysched` | 鍵 RAM と鍵展開 |
+| `u_sbox`  | `aes256_mini_sbox`     | S-box（順 / 逆 共用） |
+| `u_dp`    | `aes256_mini_datapath` | (Inv)MixColumns 積和と AddRoundKey |
+| （トップ） | `aes256_mini`         | `state_in`・`sbox_in` の mux、出力レジスタ |
+
+```mermaid
+flowchart LR
+  din(["d_in"])
+  kin(["key_in"])
+  SIN[/"state_in<br/>LOAD: d_in<br/>他: result"\]
+
+  subgraph u_state["u_state"]
+    SRL["srl<br/>32 x 8 bit<br/>シフトレジスタ<br/>（rd_pos で読出し）"]
+  end
+
+  subgraph u_key["u_key"]
+    RAM["ram_even / ram_odd<br/>32 バイトの鍵窓"]
+    T["t_r<br/>SubWord / Rcon"]
+  end
+
+  SBX[/"sbox_in<br/>tap 0/1: state_byte<br/>tap 2/3: key_byte"\]
+
+  subgraph u_sbox["u_sbox"]
+    SB["S-box<br/>順 / 逆 共用"]
+  end
+
+  subgraph u_dp["u_dp"]
+    OPD[/"operand<br/>SUBSHIFT: sbox_out<br/>他: state_byte"\]
+    ACC["acc_r<br/>MixColumns 積和"]
+    ARK(("⊕<br/>ARK"))
+  end
+
+  OUT["d_out_r"]
+
+  din --> SIN
+  SIN -->|"shift_in"| SRL
+  kin --> RAM
+  SRL -->|"state_byte"| SBX
+  RAM -->|"key_byte"| SBX
+  SBX --> SB
+  SB -->|"sbox_out"| OPD
+  SRL -->|"state_byte"| OPD
+  OPD --> ACC
+  ACC -->|"acc_next"| ARK
+  RAM -->|"key_byte"| ARK
+  SB -.->|"sbox_out（tap 2）"| T
+  RAM -.-|"tap 3: slot ^= t"| T
+  ARK ==>|"result（tap 3）"| SIN
+  SIN -->|"out_byte"| OUT
+```
+
+- **S-box は 1 個を時分割**で使います。tap 0/1 は状態バイト（SubBytes）、tap 2/3 は鍵バイト（鍵展開の t 値）です。
+- **状態はシフトレジスタ 1 本**です。1 パスで新しい 16 バイトを先頭に入れる間、古い 16 バイトはまだ後ろに残っているので、別のバッファは要りません。ShiftRows は読出し位置（`rd_pos`）を変えるだけで実現しています。
+- **鍵 RAM は 32 バイトの窓**で、ラウンド鍵 2 個分を保持します。1 バイトごとに `slot ^= t` で、その場で次の鍵に更新します（暗号化は前向き、復号は後ろ向き）。
+- **出力** `d_out_r` は状態の書込みデータ（`state_in`）を共有し、最終ラウンドの書き戻しバイトを取り込みます。
+
+## 2. 制御信号
+
+`u_ctrl` がすべてのカウンタを持ち、各ブロックへ位置情報とストローブを配ります。
+
+```mermaid
+flowchart LR
+  subgraph u_ctrl["u_ctrl : aes256_mini_ctrl"]
+    direction TB
+    CNT["カウンタ<br/>phase_r / byte_r / tap_r<br/>bitcnt_r / round_r / encrypt_r"]
+    DEC["デコード"]
+    CNT --> DEC
+  end
+
+  in(["dk_valid / enc1dec0"]) --> CNT
+
+  DEC -->|"byte_idx / tap<br/>ph_subshift / ph_mixcol / encrypt"| ST["u_state"]
+  DEC -->|"state_shift =<br/>load_beat or (state_busy and byte_done)"| ST
+  DEC -->|"byte_idx / tap / round<br/>ph_load / ph_mixcol / encrypt"| KS["u_key"]
+  DEC -->|"load_beat<br/>t_capture = key_t_cycle and key_update_en<br/>slot_write = byte_done and key_update_en"| KS
+  DEC -->|"tap / mc_bit / acc_clear<br/>ph_subshift / ph_mixcol / encrypt<br/>acc_en = state_busy / ark_en"| DP["u_dp"]
+  DEC -->|"sbox_inv = not encrypt and ph_subshift"| SB["u_sbox"]
+  DEC -->|"out_byte"| OUT["d_out_r / d_out_valid_r"]
+```
+
+| 信号 | 意味 |
+|------|------|
+| `load_beat` | LOAD 中に `dk_valid` で 1 beat を受け付けたサイクル |
+| `acc_clear` | バイト処理の最初のサイクル（アキュムレータをクリア） |
+| `key_t_cycle` | 最終係数ビットの tap 2（鍵の t 値を取り込む） |
+| `byte_done` | 最終係数ビットの tap 3（書き戻し、鍵スロット更新） |
+| `state_busy` | INIT / SUBSHIFT / MIXCOL（アキュムレータが動く） |
+| `ark_en` | 書き戻しバイトに AddRoundKey をかける |
+| `key_update_en` | このパスで鍵スロットを更新する |
+| `out_byte` | 書き戻しバイトが結果バイトでもある（最終 SUBSHIFT パス） |
+
+## 3. フェーズ遷移
+
+1 フェーズ = 16 バイトの 1 パスです（LOAD は 16 beat）。
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> LOAD
+  LOAD --> INIT : 16 beat 受信（暗号化）
+  LOAD --> KEYPRE : 16 beat 受信（復号）
+  KEYPRE --> KEYPRE : round 0〜11
+  KEYPRE --> INIT : round 12 の終了<br/>（round ← 14）
+  INIT --> SUBSHIFT
+  SUBSHIFT --> MIXCOL : 最終ラウンド以外
+  MIXCOL --> SUBSHIFT
+  SUBSHIFT --> LOAD : 最終ラウンド<br/>（結果を出力）
+```
+
+| フェーズ | 処理 | 鍵 | 1 バイトのサイクル数 |
+|----------|------|----|----------------------|
+| LOAD     | 鍵 2 バイトとデータ 1 バイトを受信 | 書込み | 1 beat |
+| KEYPRE   | 復号のみ。鍵を前向きに 13 回展開して rk[13], rk[14] を作る | 前向き更新 | 4 |
+| INIT     | 最初の AddRoundKey | 暗号化: 前向き更新 | 4 |
+| SUBSHIFT | (Inv)SubBytes + (Inv)ShiftRows。復号と最終ラウンドは AddRoundKey も | − | 4 |
+| MIXCOL   | (Inv)MixColumns。暗号化は AddRoundKey も | 暗号化: 前向き / 復号: 後ろ向き更新 | 8（暗号化）/ 16（復号） |
+
+## 4. 1 バイトの処理（tap 0〜3）
+
+MIXCOL では 4 サイクルのステップを係数のビット数（暗号化 2 回、復号 4 回）だけ繰り返し、
+「最終ビット」のステップでだけ鍵更新と書き戻しを行います。
+
+| tap | 状態 SRL（読出し） | S-box の入力 | 鍵スケジュール | データパス |
+|-----|--------------------|--------------|----------------|------------|
+| 0 | 元バイト（MIXCOL は列タップ 0） | 状態バイト（SubBytes 用） | − | 加算（最初のステップは acc をクリア、以降は acc を 2 倍してから加算） |
+| 1 | MIXCOL は列タップ 1 | 状態バイト | − | MIXCOL のみ加算 |
+| 2 | MIXCOL は列タップ 2 | 鍵バイト | 最終ビット: t 値を計算して保持 | MIXCOL のみ加算 |
+| 3 | MIXCOL は列タップ 3 | 鍵バイト | 最終ビット: `slot ^= t` | 最終ビット: AddRoundKey、状態 SRL へ書き戻し |
+
+読出し位置の計算式は `src/aes256_mini_state.v`、鍵スロットと t 値の式は `src/aes256_mini_keysched.v`、
+MixColumns の係数ビット表は `src/aes256_mini_datapath.v` の先頭コメントにあります。

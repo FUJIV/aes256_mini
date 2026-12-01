@@ -51,42 +51,52 @@ module aes256_mini (
 
 ```mermaid
 flowchart LR
-  ctrl["u_ctrl<br/>aes256_mini_ctrl<br/>シーケンサ"] -.->|phase / byte / tap / round<br/>ストローブ| blocks((各ブロック))
-  din[d_in] --> SRL
-  subgraph u_state [u_state : aes256_mini_state]
-    SRL["状態 SRL<br/>32 x 8 bit"]
+  din(["d_in"])
+  kin(["key_in"])
+  SIN[/"state_in<br/>LOAD: d_in<br/>他: result"\]
+
+  subgraph u_state["u_state"]
+    SRL["srl<br/>32 x 8 bit<br/>シフトレジスタ<br/>（rd_pos で読出し）"]
   end
-  subgraph u_key [u_key : aes256_mini_keysched]
-    KRAM["鍵 RAM<br/>偶数 / 奇数バンク<br/>16 x 8 bit x 2"]
-    KT["t レジスタ<br/>(SubWord / Rcon)"]
+
+  subgraph u_key["u_key"]
+    RAM["ram_even / ram_odd<br/>32 バイトの鍵窓"]
+    T["t_r<br/>SubWord / Rcon"]
   end
-  kin[key_in] --> KRAM
-  SRL -->|state_byte| MUX{{"tap 0/1 : state<br/>tap 2/3 : key"}}
-  KRAM -->|key_byte| MUX
-  MUX --> SBOX["u_sbox<br/>S-box (順 / 逆 共用)"]
-  subgraph u_dp [u_dp : aes256_mini_datapath]
-    ACC["MixColumns<br/>Horner 積和<br/>acc 8 bit"]
-    XOR(("⊕ ARK"))
+
+  SBX[/"sbox_in<br/>tap 0/1: state_byte<br/>tap 2/3: key_byte"\]
+
+  subgraph u_sbox["u_sbox"]
+    SB["S-box<br/>順 / 逆 共用"]
   end
-  SBOX -->|sbox_out| ACC
-  SRL -->|state_byte| ACC
-  ACC --> XOR
-  KRAM -->|key_byte| XOR
-  XOR -->|result| SRL
-  XOR --> dout[d_out_r]
-  SBOX -->|sbox_out| KT
-  KT --> KRAM
+
+  subgraph u_dp["u_dp"]
+    OPD[/"operand<br/>SUBSHIFT: sbox_out<br/>他: state_byte"\]
+    ACC["acc_r<br/>MixColumns 積和"]
+    ARK(("⊕<br/>ARK"))
+  end
+
+  OUT["d_out_r"]
+
+  din --> SIN
+  SIN -->|"shift_in"| SRL
+  kin --> RAM
+  SRL -->|"state_byte"| SBX
+  RAM -->|"key_byte"| SBX
+  SBX --> SB
+  SB -->|"sbox_out"| OPD
+  SRL -->|"state_byte"| OPD
+  OPD --> ACC
+  ACC -->|"acc_next"| ARK
+  RAM -->|"key_byte"| ARK
+  SB -.->|"sbox_out（tap 2）"| T
+  RAM -.-|"tap 3: slot ^= t"| T
+  ARK ==>|"result（tap 3）"| SIN
+  SIN -->|"out_byte"| OUT
 ```
 
-1 バイトの処理は 4 サイクル（tap 0〜3）で 1 ステップです。MixColumns ではこのステップを係数のビット数
-（暗号化 2 回、復号 4 回）繰り返し、「最終ビット」のステップでだけ鍵更新と書き戻しを行います。
-
-| tap | 状態 SRL（読出し） | S-box の入力 | 鍵スケジュール | データパス |
-|-----|--------------------|--------------|----------------|------------|
-| 0 | 元バイト（MixColumns は列タップ 0） | 状態バイト（SubBytes 用） | − | 加算（最初のステップは acc をクリア、以降は acc を 2 倍してから加算） |
-| 1 | MixColumns は列タップ 1 | 状態バイト | − | MixColumns のみ加算 |
-| 2 | MixColumns は列タップ 2 | 鍵バイト | 最終ビット: t 値を計算して保持 | MixColumns のみ加算 |
-| 3 | MixColumns は列タップ 3 | 鍵バイト | 最終ビット: `slot ^= t` | 最終ビット: AddRoundKey、状態 SRL へ書き戻し |
+ブロックごとの役割、制御信号、フェーズ遷移、1 バイト（tap 0〜3）の処理の詳細は
+[doc/architecture.md](doc/architecture.md) にまとめています。
 
 * **状態 SRL**: 32 段 × 8 bit の可変長シフトレジスタです。pass ごとに新しい 16 バイトを書き込み、
   古い 16 バイトを読みアドレスを変えて読み出します。ShiftRows と MixColumns の列アクセスは
