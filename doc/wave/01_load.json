@@ -1,0 +1,116 @@
+{
+ "signal": [
+  {
+   "name": "clk",
+   "wave": "p........"
+  },
+  [
+   "input",
+   {
+    "name": "dk_valid",
+    "wave": "01...|..0"
+   },
+   {
+    "name": "d_in",
+    "wave": "x3333|33x",
+    "data": [
+     "00",
+     "11",
+     "22",
+     "33",
+     "ee",
+     "ff"
+    ]
+   },
+   {
+    "name": "key_in",
+    "wave": "x5555|55x",
+    "data": [
+     "0001",
+     "0203",
+     "0405",
+     "0607",
+     "1c1d",
+     "1e1f"
+    ]
+   }
+  ],
+  [
+   "ctrl",
+   {
+    "name": "phase",
+    "wave": "2....|2.2",
+    "data": [
+     "LOAD",
+     "LOAD",
+     "INIT"
+    ]
+   },
+   {
+    "name": "byte_idx",
+    "wave": "2.222|222",
+    "data": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "14",
+     "15",
+     "0"
+    ]
+   },
+   {
+    "name": "load_beat",
+    "wave": "01...|..0"
+   }
+  ],
+  [
+   "u_state",
+   {
+    "name": "state_in ←",
+    "wave": "x3...|3.x",
+    "data": [
+     "d_in",
+     "d_in"
+    ]
+   },
+   {
+    "name": "state_shift",
+    "wave": "01...|..0"
+   }
+  ],
+  [
+   "u_key",
+   {
+    "name": "ram_even[byte_idx] ←",
+    "wave": "x5555|55x",
+    "data": [
+     "00",
+     "02",
+     "04",
+     "06",
+     "1c",
+     "1e"
+    ]
+   },
+   {
+    "name": "ram_odd[byte_idx] ←",
+    "wave": "x5555|55x",
+    "data": [
+     "01",
+     "03",
+     "05",
+     "07",
+     "1d",
+     "1f"
+    ]
+   }
+  ]
+ ],
+ "head": {
+  "text": "LOAD : 1 beat ごとに鍵 2 バイトとデータ 1 バイトを書き込む"
+ },
+ "config": {
+  "hscale": 2
+ }
+}

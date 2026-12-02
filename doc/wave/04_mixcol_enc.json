@@ -1,0 +1,225 @@
+{
+ "signal": [
+  {
+   "name": "clk",
+   "wave": "p......."
+  },
+  [
+   "ctrl",
+   {
+    "name": "phase",
+    "wave": "2.......",
+    "data": [
+     "MIXCOL"
+    ]
+   },
+   {
+    "name": "round",
+    "wave": "2.......",
+    "data": [
+     "1"
+    ]
+   },
+   {
+    "name": "byte_idx",
+    "wave": "2.......",
+    "data": [
+     "0"
+    ]
+   },
+   {
+    "name": "tap",
+    "wave": "22222222",
+    "data": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "0",
+     "1",
+     "2",
+     "3"
+    ]
+   },
+   {
+    "name": "mc_bit",
+    "wave": "2...2...",
+    "data": [
+     "1",
+     "0"
+    ]
+   }
+  ],
+  [
+   "u_state",
+   {
+    "name": "rd_pos",
+    "wave": "33x..333",
+    "data": [
+     "15",
+     "14",
+     "14",
+     "13",
+     "12"
+    ]
+   },
+   {
+    "name": "state_byte",
+    "wave": "33x..333",
+    "data": [
+     "63",
+     "53",
+     "53",
+     "e0",
+     "8c"
+    ]
+   }
+  ],
+  [
+   "u_sbox",
+   {
+    "name": "sbox_in ←",
+    "wave": "x.....4x",
+    "data": [
+     "key_byte"
+    ]
+   },
+   {
+    "name": "sbox_in",
+    "wave": "x.....4x",
+    "data": [
+     "a5"
+    ]
+   },
+   {
+    "name": "sbox_inv",
+    "wave": "x.....0x"
+   },
+   {
+    "name": "sbox_out",
+    "wave": "x.....4x",
+    "data": [
+     "06"
+    ]
+   }
+  ],
+  [
+   "u_key",
+   {
+    "name": "rd_slot",
+    "wave": "x.....55",
+    "data": [
+     "src 12",
+     "slot 16"
+    ]
+   },
+   {
+    "name": "key_byte",
+    "wave": "x.....55",
+    "data": [
+     "a5",
+     "10"
+    ]
+   },
+   {
+    "name": "t ←",
+    "wave": "x.....5x",
+    "data": [
+     "S(key)"
+    ]
+   },
+   {
+    "name": "t_capture",
+    "wave": "0.....10"
+   },
+   {
+    "name": "t_r",
+    "wave": "x......5",
+    "data": [
+     "06"
+    ]
+   },
+   {
+    "name": "slot_write",
+    "wave": "0......1"
+   }
+  ],
+  [
+   "u_dp",
+   {
+    "name": "x = operand ←",
+    "wave": "7.x..7..",
+    "data": [
+     "state_byte",
+     "state_byte"
+    ]
+   },
+   {
+    "name": "x",
+    "wave": "77x..777",
+    "data": [
+     "63",
+     "53",
+     "53",
+     "e0",
+     "8c"
+    ]
+   },
+   {
+    "name": "add_en",
+    "wave": "1.0..1.."
+   },
+   {
+    "name": "acc_next = f(a, x)",
+    "wave": "777.77..",
+    "data": [
+     "0⊕x",
+     "a⊕x",
+     "a",
+     "2a",
+     "a⊕x"
+    ]
+   },
+   {
+    "name": "acc_next",
+    "wave": "77..7777",
+    "data": [
+     "63",
+     "30",
+     "60",
+     "33",
+     "d3",
+     "5f"
+    ]
+   },
+   {
+    "name": "ark_en",
+    "wave": "x......1"
+   },
+   {
+    "name": "result",
+    "wave": "x......7",
+    "data": [
+     "4f"
+    ]
+   }
+  ],
+  [
+   "write",
+   {
+    "name": "byte_done",
+    "wave": "0......1"
+   },
+   {
+    "name": "state_shift",
+    "wave": "0......1"
+   }
+  ]
+ ],
+ "head": {
+  "text": "MIXCOL（暗号化 round 1）: MixColumns {2,3,1,1} + AddRoundKey + 鍵の前向き展開"
+ },
+ "config": {
+  "hscale": 2
+ }
+}

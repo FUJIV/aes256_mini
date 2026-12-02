@@ -143,3 +143,91 @@ MIXCOL では 4 サイクルのステップを係数のビット数（暗号化 
 
 読出し位置の計算式は `src/aes256_mini_state.v`、鍵スロットと t 値の式は `src/aes256_mini_keysched.v`、
 MixColumns の係数ビット表は `src/aes256_mini_datapath.v` の先頭コメントにあります。
+
+## 5. 処理フェーズごとの波形
+
+各フェーズで、どの値がどこへセレクトされるかを WaveDrom で示します。
+**図の値はすべて RTL シミュレーションの実測値**です（FIPS-197 C.3: 鍵 `000102…1f`、平文 `00112233…ff`）。
+図を作るときに、各パスの書き戻し 16 バイトが参照 AES の途中状態と一致することも確認しています。
+
+読み方:
+
+* 値のレーンは、**そのサイクルで実際に使われる値だけ**を色付きで表示し、使われない値は斜線（x）にしています。
+  色は出どころを表します（黄: 状態 SRL、橙: S-box、青: 鍵 RAM、緑: データパス）。
+* `… ←` のレーンは mux の選択先です（例: `sbox_in ←` が `state_byte` なら、S-box に状態バイトが入っている）。
+* `acc_next = f(a, x)` は積和の式です。`a` はアキュムレータ（`acc_r`）、`x` は `operand`、
+  `2a` は GF(2^8) の 2 倍（xtime）、`⊕x` はそのサイクルで `x` を加算することを表します。
+* `rd_slot` の `src n` は t 値の元になる鍵バイト（tap 2）、`slot n` は更新するスロット（tap 3）です。
+
+### 5.1 LOAD
+
+![LOAD](wave/01_load.svg)
+
+* beat n で `key_in = {K[2n], K[2n+1]}` を `ram_even[n]` / `ram_odd[n]` に、`d_in = D[n]` を状態 SRL に書き込みます。
+* 16 beat 目の次のサイクルから、暗号化は INIT、復号は KEYPRE に進みます。
+
+### 5.2 INIT（暗号化）
+
+![INIT](wave/02_init_enc.svg)
+
+* `x = state_byte`（`rd_pos = 15` は書き込みと同じ位置のバイト）を tap 0 で取り込み、tap 3 で `⊕ key_byte`（rk[0]）して書き戻します。
+* 同じパスで鍵を前向きに展開します。tap 2 で `src` のバイトから t を作り（byte 0 は RotWord + SubWord + Rcon、
+  byte 1 は SubWord）、tap 3 で `slot ^= t` します。AddRoundKey が使うのは**更新前**の `slot` の値です。
+
+### 5.3 SUBSHIFT（暗号化、途中ラウンド）
+
+![SUBSHIFT encrypt](wave/03_subshift_enc.svg)
+
+* `rd_pos` が ShiftRows です。byte 1 は元の byte 5 を読みます。
+* tap 0 で `sbox_in ← state_byte`、`x ← sbox_out` です。途中ラウンドは AddRoundKey も鍵更新もありません（`ark_en = 0`）。
+* tap 2/3 は S-box も鍵も使いません。
+
+### 5.4 MIXCOL（暗号化）
+
+![MIXCOL encrypt](wave/04_mixcol_enc.svg)
+
+* 係数 {2, 3, 1, 1} を、ビット 1 → 0 の順に 4 タップずつ積和します（Horner 法）。
+  `rd_pos` は 15, 14, 13, 12（同じ列の 4 バイト）を順に読みます。
+* ビット 1 の係数は {1, 1, 0, 0} なので tap 0, 1 だけ加算し、ビット 0 の係数は {0, 1, 1, 1} なので tap 0 は 2 倍だけ（加算なし）です。
+* 最終ビットの tap 2 で鍵の t を作り、tap 3 で AddRoundKey と書き戻し、鍵スロットの更新を同時に行います。
+
+### 5.5 SUBSHIFT（暗号化、最終ラウンド）と出力
+
+![SUBSHIFT encrypt last](wave/05_subshift_enc_last.svg)
+
+* 最終ラウンドだけ AddRoundKey があります（`ark_en = 1`）。
+* 書き戻しと同じサイクルに `out_byte` が立ち、次のサイクルで `d_out_valid_r` と暗号文のバイト（`8e`, `a2`, …）が出ます。
+
+### 5.6 KEYPRE（復号のみ）
+
+![KEYPRE](wave/06_keypre_dec.svg)
+
+* 状態とデータパスは止まっていて、鍵の前向き展開だけを行います（13 パスで rk[13], rk[14] を作る）。
+* S-box は tap 2 の鍵用（順方向、`sbox_inv = 0`）にだけ使います。
+
+### 5.7 SUBSHIFT（復号）
+
+![SUBSHIFT decrypt](wave/07_subshift_dec.svg)
+
+* `rd_pos` が InvShiftRows です。byte 1 は元の byte 13 を読みます。`sbox_inv = 1` で逆 S-box です。
+* 復号は毎ラウンド、このパスで AddRoundKey します（暗号化とは位置が違う）。鍵更新はありません。
+
+### 5.8 MIXCOL（復号）
+
+![MIXCOL decrypt](wave/08_mixcol_dec.svg)
+
+* 係数 {14, 11, 13, 9} を、ビット 3 → 0 の 4 回 × 4 タップで積和します。
+  ビットごとの係数は {1,1,1,1}、{1,0,1,0}、{1,1,0,0}、{0,1,1,1} です。
+* AddRoundKey はありません（`ark_en = 0`）。
+* 鍵は後ろ向きに展開します。`slot` がビット反転し、t は `src` のバイトそのもの（このバイトは SubWord なし）です。
+
+### 波形の再生成
+
+```sh
+npm install -g wavedrom-cli   # SVG の描画に使用
+python3 doc/wave/gen_waves.py
+```
+
+`doc/wave/tb_wave.v` で FIPS-197 C.3 の暗号化と復号をシミュレーション（Icarus Verilog）し、各サイクルの
+内部信号から `doc/wave/*.json`（WaveDrom のソース）と `doc/wave/*.svg` を作ります。
+参照 AES と一致しない場合はエラーで止まります。RTL を変えたら再生成してください。

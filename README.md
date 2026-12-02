@@ -29,6 +29,8 @@ AMD Spartan UltraScale+（XCSUxxP）向けの、面積を最優先した AES-256
 | `sim/run_xsim.sh`        | Vivado xsim でシミュレーションを実行するスクリプト |
 | `verif/`                 | リファクタリングの等価性検証（形式検証とロックステップ・シミュレーション。[verif/README.md](verif/README.md)） |
 | `doc/usage.md`           | 使用方法（ポート、プロトコル、サイクル数、リソース） |
+| `doc/architecture.md`    | ブロック構成、制御信号、フェーズ遷移、処理フェーズごとの波形（WaveDrom） |
+| `doc/wave/`              | 波形の生成スクリプトとトレース用テストベンチ、生成済みの WaveDrom（JSON / SVG） |
 
 ## インタフェース概要
 
@@ -95,7 +97,8 @@ flowchart LR
   SIN -->|"out_byte"| OUT
 ```
 
-ブロックごとの役割、制御信号、フェーズ遷移、1 バイト（tap 0〜3）の処理の詳細は
+ブロックごとの役割、制御信号、フェーズ遷移、1 バイト（tap 0〜3）の処理、
+処理フェーズごとに値がどうセレクトされるかの波形（WaveDrom）は
 [doc/architecture.md](doc/architecture.md) にまとめています。
 
 * **状態 SRL**: 32 段 × 8 bit の可変長シフトレジスタです。pass ごとに新しい 16 バイトを書き込み、

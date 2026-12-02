@@ -2,6 +2,7 @@
 sim/work/
 sim/vectors.hex
 verif/work/
+doc/wave/work/
 
 # ---- Vivado / xsim temporary files ----
 .Xil/
