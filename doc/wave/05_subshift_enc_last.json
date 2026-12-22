@@ -1,0 +1,236 @@
+{
+ "signal": [
+  {
+   "name": "clk",
+   "wave": "p........"
+  },
+  [
+   "ctrl",
+   {
+    "name": "phase",
+    "wave": "2........",
+    "data": [
+     "SUBSHIFT"
+    ]
+   },
+   {
+    "name": "round",
+    "wave": "2........",
+    "data": [
+     "14"
+    ]
+   },
+   {
+    "name": "byte_idx",
+    "wave": "2...2...2",
+    "data": [
+     "0",
+     "1",
+     "2"
+    ]
+   },
+   {
+    "name": "tap",
+    "wave": "222222222",
+    "data": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "0",
+     "1",
+     "2",
+     "3",
+     "0"
+    ]
+   },
+   {
+    "name": "mc_bit",
+    "wave": "x........",
+    "data": []
+   }
+  ],
+  [
+   "u_state",
+   {
+    "name": "rd_pos",
+    "wave": "3x..3x..3",
+    "data": [
+     "15",
+     "11",
+     "7"
+    ]
+   },
+   {
+    "name": "state_byte",
+    "wave": "3x..3x..3",
+    "data": [
+     "62",
+     "9d",
+     "ec"
+    ]
+   }
+  ],
+  [
+   "u_sbox",
+   {
+    "name": "sbox_in ←",
+    "wave": "4x..4x..4",
+    "data": [
+     "state_byte",
+     "state_byte",
+     "state_byte"
+    ]
+   },
+   {
+    "name": "sbox_in",
+    "wave": "4x..4x..4",
+    "data": [
+     "62",
+     "9d",
+     "ec"
+    ]
+   },
+   {
+    "name": "sbox_inv",
+    "wave": "0x..0x..0"
+   },
+   {
+    "name": "sbox_out",
+    "wave": "4x..4x..4",
+    "data": [
+     "aa",
+     "5e",
+     "ce"
+    ]
+   }
+  ],
+  [
+   "u_key",
+   {
+    "name": "rd_slot",
+    "wave": "x..5x..5x",
+    "data": [
+     "slot 0",
+     "slot 1"
+    ]
+   },
+   {
+    "name": "key_byte",
+    "wave": "x..5x..5x",
+    "data": [
+     "24",
+     "fc"
+    ]
+   },
+   {
+    "name": "t ←",
+    "wave": "x........",
+    "data": []
+   },
+   {
+    "name": "t_capture",
+    "wave": "0........"
+   },
+   {
+    "name": "t_r",
+    "wave": "x........",
+    "data": []
+   },
+   {
+    "name": "slot_write",
+    "wave": "0........"
+   }
+  ],
+  [
+   "u_dp",
+   {
+    "name": "x = operand ←",
+    "wave": "7x..7x..7",
+    "data": [
+     "sbox_out",
+     "sbox_out",
+     "sbox_out"
+    ]
+   },
+   {
+    "name": "x",
+    "wave": "7x..7x..7",
+    "data": [
+     "aa",
+     "5e",
+     "ce"
+    ]
+   },
+   {
+    "name": "add_en",
+    "wave": "10..10..1"
+   },
+   {
+    "name": "acc_next = f(a, x)",
+    "wave": "77..77..7",
+    "data": [
+     "0⊕x",
+     "a",
+     "0⊕x",
+     "a",
+     "0⊕x"
+    ]
+   },
+   {
+    "name": "acc_next",
+    "wave": "7...7...7",
+    "data": [
+     "aa",
+     "5e",
+     "ce"
+    ]
+   },
+   {
+    "name": "ark_en",
+    "wave": "x..1x..1x"
+   },
+   {
+    "name": "result",
+    "wave": "x..7x..7x",
+    "data": [
+     "8e",
+     "a2"
+    ]
+   }
+  ],
+  [
+   "write",
+   {
+    "name": "byte_done",
+    "wave": "0..10..10"
+   },
+   {
+    "name": "state_shift",
+    "wave": "0..10..10"
+   },
+   {
+    "name": "out_byte",
+    "wave": "0..10..10"
+   },
+   {
+    "name": "d_out_valid_r",
+    "wave": "0...10..1"
+   },
+   {
+    "name": "d_out_r",
+    "wave": "x...7x..7",
+    "data": [
+     "8e",
+     "a2"
+    ]
+   }
+  ]
+ ],
+ "head": {
+  "text": "SUBSHIFT（暗号化 round 14 = 最終）: SubBytes + ShiftRows + AddRoundKey → 出力"
+ },
+ "config": {
+  "hscale": 2
+ }
+}

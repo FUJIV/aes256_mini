@@ -3,18 +3,26 @@
 //   Area-optimized AES-256 encrypt / decrypt core (byte-serial).
 //   Target : AMD Spartan UltraScale+ (XCSUxxP)
 //
-//   - Data path is 8-bit wide with a single shared S-box
-//     (forward / inverse, also used by the key schedule).
-//   - State (128 bit) is held in a 32-deep x 8-bit dynamic shift register
-//     (maps to SRLC32E).  Old and new state co-exist in it during a pass.
-//   - Round key (256 bit window) is held in a 32 x 8-bit single-port
-//     distributed RAM split into even / odd byte banks, and is expanded
-//     in place (forward for encryption, backward for decryption).
-//   - (Inv)MixColumns is a bit-serial (Horner) constant multiply-accumulate
-//     on a single 8-bit accumulator.
-//   - Control registers use asynchronous active-low reset.  The storage
-//     arrays (st_mem / ke_mem / ko_mem) intentionally have no reset so that
-//     they map to SRL / LUTRAM; they are fully rewritten by every load.
+//   Top level: wires the blocks together.  The block diagram, control
+//   signals, phase sequence and per-tap timing are in doc/architecture.md.
+//
+//   Data flow of one byte step (tap 0..3)
+//     state_byte (u_state) / key_byte (u_key) -> sbox_in mux -> u_sbox
+//     sbox_out or state_byte -> u_dp (MixColumns MAC, AddRoundKey) -> result
+//     result -> state_in mux -> u_state (write back) and d_out_r
+//     sbox_out -> u_key (t value) -> key slot update
+//
+//   Blocks
+//     aes256_mini_ctrl     : phase / byte / tap / round counters and strobes
+//     aes256_mini_state    : state shift register + (Inv)ShiftRows / column
+//                            read addressing
+//     aes256_mini_keysched : key RAM window + in-place key expansion
+//     aes256_mini_datapath : (Inv)MixColumns accumulator + AddRoundKey
+//     aes256_mini_sbox     : shared forward / inverse S-box
+//
+//   Control registers use asynchronous active-low reset.  The storage arrays
+//   (state SRL / key RAM) intentionally have no reset so that they map to
+//   SRL / LUTRAM; they are fully rewritten by every load.
 //   See doc/usage.md for interface timing and cycle counts.
 //
 // "THE BEER-WARE LICENSE" (Revision 42): see LICENSE.
@@ -31,269 +39,143 @@ module aes256_mini (
 );
 
   //---------------------------------------------------------------------------
-  // Phase encoding
+  // Sequencer
   //---------------------------------------------------------------------------
-  localparam [2:0] PH_IDLE = 3'd0;  // wait / load 16 beats
-  localparam [2:0] PH_PRE  = 3'd1;  // (dec only) forward key expansion
-  localparam [2:0] PH_INIT = 3'd2;  // initial AddRoundKey
-  localparam [2:0] PH_A    = 3'd3;  // (Inv)ShiftRows + (Inv)SubBytes (+ARK)
-  localparam [2:0] PH_B    = 3'd4;  // (Inv)MixColumns (+ARK)
+  wire       encrypt;
+  wire [3:0] byte_idx;
+  wire [1:0] tap;
+  wire [1:0] mc_bit;
+  wire [3:0] round;
+  wire       ph_load;
+  wire       ph_subshift;
+  wire       ph_mixcol;
+  wire       load_beat;
+  wire       acc_clear;
+  wire       key_t_cycle;
+  wire       byte_done;
+  wire       state_busy;
+  wire       ark_en;
+  wire       key_update_en;
+  wire       out_byte;
+
+  aes256_mini_ctrl u_ctrl (
+    .clk           (clk),
+    .reset_n       (reset_n),
+    .dk_valid      (dk_valid),
+    .enc1dec0      (enc1dec0),
+    .encrypt       (encrypt),
+    .byte_idx      (byte_idx),
+    .tap           (tap),
+    .mc_bit        (mc_bit),
+    .round         (round),
+    .ph_load       (ph_load),
+    .ph_subshift   (ph_subshift),
+    .ph_mixcol     (ph_mixcol),
+    .load_beat     (load_beat),
+    .acc_clear     (acc_clear),
+    .key_t_cycle   (key_t_cycle),
+    .byte_done     (byte_done),
+    .state_busy    (state_busy),
+    .ark_en        (ark_en),
+    .key_update_en (key_update_en),
+    .out_byte      (out_byte)
+  );
 
   //---------------------------------------------------------------------------
-  // Registers
+  // State
   //---------------------------------------------------------------------------
-  reg  [2:0] phase_r;   // current phase
-  reg  [3:0] byte_r;    // byte index in a pass / beat counter in IDLE
-  reg  [1:0] tap_r;     // tap index (column row offset)
-  reg  [1:0] bit_r;     // MixColumns coefficient bit step (bit = ~bit_r)
-  reg  [3:0] rnd_r;     // round counter
-  reg        enc_r;     // 1: encrypt, 0: decrypt
-  reg  [7:0] acc_r;     // MixColumns accumulator
-  reg  [7:0] tmp_r;     // key schedule temporary (t value)
+  wire [7:0] state_byte;
+  wire [7:0] result;
+  wire       state_shift = load_beat | (state_busy & byte_done);
+  wire [7:0] state_in    = ph_load ? d_in : result;
 
-  // Storage is forced to SRL / LUTRAM so that no block RAM is used.
-  (* srl_style = "srl" *)
-  reg  [7:0] st_mem [0:31];  // state shift register (no reset -> SRL)
-  (* ram_style = "distributed" *)
-  reg  [7:0] ke_mem [0:15];  // key RAM, even bytes (no reset -> LUTRAM)
-  (* ram_style = "distributed" *)
-  reg  [7:0] ko_mem [0:15];  // key RAM, odd bytes  (no reset -> LUTRAM)
-
-  //---------------------------------------------------------------------------
-  // Control decode
-  //---------------------------------------------------------------------------
-  wire       ph_idle  = (phase_r == PH_IDLE);
-  wire       ph_pre   = (phase_r == PH_PRE);
-  wire       ph_init  = (phase_r == PH_INIT);
-  wire       ph_a     = (phase_r == PH_A);
-  wire       ph_b     = (phase_r == PH_B);
-  wire       st_pass  = ph_init | ph_a | ph_b;
-  wire       tap0     = (tap_r == 2'd0);
-  wire       last_q   = ~ph_b | (bit_r == 2'd3);  // last bit step of a byte
-  wire       tap2     = (tap_r == 2'd2) & last_q;
-  wire       tap3     = (tap_r == 2'd3) & last_q;  // byte done (write cycle)
-  wire [1:0] bit_ini  = {enc_r, 1'b0};             // enc: bits 1..0, dec: 3..0
-  wire       load     = ph_idle & dk_valid;
-  wire       load_end = load & (byte_r == 4'd15);
-  wire       pass_end = (byte_r == 4'd15) & tap3;
-  wire       last_rnd = enc_r ? (rnd_r == 4'd14) : (rnd_r == 4'd0);
-  wire       final_a  = ph_a & last_rnd;
-  wire       ark_en   = ph_init | (ph_a & (~enc_r | last_rnd)) | (ph_b & enc_r);
-  wire       kupd_en  = ph_pre | (ph_init & enc_r) | ph_b;
-  wire       st_shift = load | (st_pass & tap3);
-  wire [3:0] rnd_step = enc_r ? (rnd_r + 4'd1) : (rnd_r - 4'd1);
+  aes256_mini_state u_state (
+    .clk         (clk),
+    .shift_en    (state_shift),
+    .shift_in    (state_in),
+    .encrypt     (encrypt),
+    .ph_subshift (ph_subshift),
+    .ph_mixcol   (ph_mixcol),
+    .byte_idx    (byte_idx),
+    .tap         (tap),
+    .state_byte  (state_byte)
+  );
 
   //---------------------------------------------------------------------------
   // Key schedule
-  //   The key RAM is a 32-byte circular window of the expanded key; absolute
-  //   key byte kb lives in slot kb % 32.  A slot update is always
-  //     slot <= slot ^ t(kb)
-  //   forward : kb = 16*(rnd+2) + byte      (generate rk[rnd+2] over rk[rnd])
-  //   backward: kb = 16*(rnd+1) + 15 - byte (recover rk[rnd-1] from rk[rnd+1])
-  //   so slot = {rnd[0], byte} inverted on backward (dec PH_B) passes.
-  //   t(kb) is derived from word j-1 (j = kb/4, m = kb%4):
-  //     j%8==0 : S(w[j-1][(m+1)%4]) ^ (m==0 ? Rcon : 0)
-  //     j%8==4 : S(w[j-1][m])
-  //     else   :   w[j-1][m]
-  //   Rcon index (j/8) is rnd[3:1] + 1 in every pass that applies it.
   //---------------------------------------------------------------------------
-  wire       k_rev    = ph_b & ~enc_r;
-  wire [4:0] k_slot   = {rnd_r[0], byte_r} ^ {5{k_rev}};
-  wire       k_rot    = (k_slot[4:2] == 3'd0);  // j % 8 == 0 : RotWord+SubWord+Rcon
-  wire       k_sub    = (k_slot[3:2] == 2'd0);  // j % 4 == 0 : SubWord
-  wire [4:0] k_src    = {k_slot[4:2] - 3'd1, k_slot[1:0] + {1'b0, k_rot}};
-  wire [7:0] k_rcon   = (k_slot == 5'd0) ? (8'h01 << rnd_r[3:1]) : 8'h00;
-  wire [4:0] key_slot = (tap_r == 2'd2) ? k_src : k_slot;
-  wire [3:0] key_addr = ph_idle ? byte_r : key_slot[4:1];
-  wire [7:0] ke_rd    = ke_mem[key_addr];
-  wire [7:0] ko_rd    = ko_mem[key_addr];
-  wire [7:0] key_rd   = key_slot[0] ? ko_rd : ke_rd;
-  wire       key_we   = kupd_en & tap3;
-  wire       ke_we    = load | (key_we & ~key_slot[0]);
-  wire       ko_we    = load | (key_we &  key_slot[0]);
-  wire [7:0] ke_wd    = ph_idle ? key_in[15:8] : (ke_rd ^ tmp_r);
-  wire [7:0] ko_wd    = ph_idle ? key_in[7:0]  : (ko_rd ^ tmp_r);
+  wire [7:0] key_byte;
+  wire [7:0] sbox_out;
+
+  aes256_mini_keysched u_key (
+    .clk        (clk),
+    .reset_n    (reset_n),
+    .load_beat  (load_beat),
+    .key_in     (key_in),
+    .ph_load    (ph_load),
+    .ph_mixcol  (ph_mixcol),
+    .encrypt    (encrypt),
+    .byte_idx   (byte_idx),
+    .tap        (tap),
+    .round      (round),
+    .t_capture  (key_t_cycle & key_update_en),
+    .slot_write (byte_done & key_update_en),
+    .sbox_out   (sbox_out),
+    .key_byte   (key_byte)
+  );
 
   //---------------------------------------------------------------------------
-  // State read address
-  //   Old byte j sits at SRL position 15 - j + (bytes written in this pass).
+  // Shared S-box (time-shared: taps 0/1 state byte, taps 2/3 key byte)
   //---------------------------------------------------------------------------
-  wire [1:0] col      = byte_r[3:2];
-  wire [1:0] row      = byte_r[1:0];
-  //   INIT : j = i                -> 15
-  //   A enc: j = {col+row, row}   -> 15 - 4*row + 16*(col+row >= 4)
-  //   A dec: j = {col-row, row}   -> 15 + 4*row - 16*(col < row)
-  //   B    : j = {col, row+tap}   -> 15 - tap   +  4*(row+tap >= 4)
-  wire       wrap_a   = enc_r ? (({1'b0, col} + {1'b0, row}) >= 3'd4) : (col < row);
-  wire       wrap_b   = ({1'b0, row} + {1'b0, tap_r}) >= 3'd4;
-  wire [2:0] adr_ae   = 3'd3 - {1'b0, row} + {wrap_a, 2'b00};
-  wire [2:0] adr_ad   = 3'd3 + {1'b0, row} - {wrap_a, 2'b00};
-  wire [2:0] adr_b    = 3'd3 + {2'b00, wrap_b};
-  wire [4:0] st_addr  = ph_b ? {adr_b, ~tap_r} :
-                        ph_a ? {(enc_r ? adr_ae : adr_ad), 2'b11} : 5'd15;
-  wire [7:0] st_rd    = st_mem[st_addr];
-
-  //---------------------------------------------------------------------------
-  // Shared S-box
-  //---------------------------------------------------------------------------
-  wire [7:0] sb_x     = tap_r[1] ? key_rd : st_rd;
-  wire [7:0] sb_y;
+  wire [7:0] sbox_in  = tap[1] ? key_byte : state_byte;
+  wire       sbox_inv = ~encrypt & ph_subshift;  // InvSubBytes only
 
   // keep_hierarchy: flattening lets synthesis merge the input/output muxes
   // into the S-box table, which costs ~25 LUTs more on UltraScale+.
   (* keep_hierarchy = "yes" *)
   aes256_mini_sbox u_sbox (
-    .x   (sb_x),
-    .inv (~enc_r & ph_a),
-    .y   (sb_y)
+    .x   (sbox_in),
+    .inv (sbox_inv),
+    .y   (sbox_out)
   );
 
   //---------------------------------------------------------------------------
-  // Data path
+  // Data path ((Inv)MixColumns + AddRoundKey)
   //---------------------------------------------------------------------------
-  wire [7:0] dp_x     = ph_a ? sb_y : st_rd;
-  // Horner (MSB first) bit-serial constant multiply-accumulate:
-  //   for bit = msb..0 : for tap = 0..3 : acc = (tap==0 ? 2*acc : acc) ^ c[tap][bit]*x[tap]
-  wire       acc_clr  = tap0 & (bit_r == bit_ini);
-  wire [7:0] acc_base = acc_clr ? 8'h00 : (tap0 ? xtime(acc_r) : acc_r);
-  wire       acc_add  = ph_b ? mc_cbit(enc_r, ~bit_r, tap_r) : tap0;
-  wire [7:0] acc_nxt  = acc_base ^ (acc_add ? dp_x : 8'h00);
-  wire [7:0] wdata    = acc_nxt ^ (ark_en ? key_rd : 8'h00);
-  wire [7:0] st_din   = ph_idle ? d_in : wdata;
-  wire [7:0] t_val    = (k_sub ? sb_y : key_rd) ^ k_rcon;
+  aes256_mini_datapath u_dp (
+    .clk         (clk),
+    .reset_n     (reset_n),
+    .acc_en      (state_busy),
+    .acc_clear   (acc_clear),
+    .encrypt     (encrypt),
+    .ph_subshift (ph_subshift),
+    .ph_mixcol   (ph_mixcol),
+    .tap         (tap),
+    .mc_bit      (mc_bit),
+    .ark_en      (ark_en),
+    .state_byte  (state_byte),
+    .sbox_out    (sbox_out),
+    .key_byte    (key_byte),
+    .result      (result)
+  );
 
   //---------------------------------------------------------------------------
-  // Sequential logic (one always block per register)
+  // Output: the write-back bytes of the last SUBSHIFT pass
+  //   state_in == result outside LOAD.  Taking it from the shared state input
+  //   mux instead of result avoids a second 8-bit path (~16 LUT smaller).
   //---------------------------------------------------------------------------
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      phase_r <= PH_IDLE;
-    else if (load_end)
-      phase_r <= enc_r ? PH_INIT : PH_PRE;  // enc_r sampled at 1st beat
-    else if (pass_end) begin
-      case (phase_r)
-        PH_PRE  : phase_r <= (rnd_r == 4'd12) ? PH_INIT : PH_PRE;
-        PH_INIT : phase_r <= PH_A;
-        PH_A    : phase_r <= last_rnd ? PH_IDLE : PH_B;
-        PH_B    : phase_r <= PH_A;
-        default : phase_r <= PH_IDLE;
-      endcase
-    end
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      byte_r <= 4'd0;
-    else if (load | (~ph_idle & tap3))
-      byte_r <= byte_r + 4'd1;
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      tap_r <= 2'd0;
-    else if (~ph_idle)
-      tap_r <= tap_r + 2'd1;
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      bit_r <= 2'd0;
-    else if (ph_idle | tap3)
-      bit_r <= bit_ini;
-    else if (tap_r == 2'd3)
-      bit_r <= bit_r + 2'd1;
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      rnd_r <= 4'd0;
-    else if (ph_idle)
-      rnd_r <= 4'd0;
-    else if (pass_end) begin
-      if (ph_pre)
-        rnd_r <= (rnd_r == 4'd12) ? 4'd14 : (rnd_r + 4'd1);
-      else if (ph_init | ph_b)
-        rnd_r <= rnd_step;
-    end
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      enc_r <= 1'b1;
-    else if (load & (byte_r == 4'd0))
-      enc_r <= enc1dec0;
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      acc_r <= 8'h00;
-    else if (st_pass)
-      acc_r <= acc_nxt;
-  end
-
-  always @(posedge clk or negedge reset_n) begin
-    if (!reset_n)
-      tmp_r <= 8'h00;
-    else if (tap2 & kupd_en)
-      tmp_r <= t_val;
-  end
-
   always @(posedge clk or negedge reset_n) begin
     if (!reset_n)
       d_out_r <= 8'h00;
-    else if (final_a & tap3)
-      d_out_r <= st_din;  // == wdata outside IDLE
+    else if (out_byte)
+      d_out_r <= state_in;
   end
 
   always @(posedge clk or negedge reset_n) begin
     if (!reset_n)
       d_out_valid_r <= 1'b0;
     else
-      d_out_valid_r <= final_a & tap3;
+      d_out_valid_r <= out_byte;
   end
-
-  // State shift register (SRLC32E), no reset by design
-  integer n;
-  always @(posedge clk) begin
-    if (st_shift) begin
-      st_mem[0] <= st_din;
-      for (n = 1; n < 32; n = n + 1)
-        st_mem[n] <= st_mem[n-1];
-    end
-  end
-
-  // Key RAM even bank (distributed RAM), no reset by design
-  always @(posedge clk) begin
-    if (ke_we)
-      ke_mem[key_addr] <= ke_wd;
-  end
-
-  // Key RAM odd bank (distributed RAM), no reset by design
-  always @(posedge clk) begin
-    if (ko_we)
-      ko_mem[key_addr] <= ko_wd;
-  end
-
-  //---------------------------------------------------------------------------
-  // Functions
-  //---------------------------------------------------------------------------
-  function [7:0] xtime;
-    input [7:0] a;
-    xtime = {a[6:0], 1'b0} ^ (a[7] ? 8'h1b : 8'h00);
-  endfunction
-
-  // bit b of the (Inv)MixColumns coefficient for tap k
-  //   enc : {2, 3, 1, 1}   dec : {14, 11, 13, 9}
-  function mc_cbit;
-    input       e;
-    input [1:0] b;
-    input [1:0] k;
-    case (b)
-      2'd0    : mc_cbit = (k != 2'd0);
-      2'd1    : mc_cbit = ~k[1];
-      2'd2    : mc_cbit = ~e & ~k[0];
-      default : mc_cbit = ~e;
-    endcase
-  endfunction
 
 endmodule

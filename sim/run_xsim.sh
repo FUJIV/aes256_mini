@@ -62,7 +62,9 @@ fi
 mkdir -p work && cd work
 rm -f tb_aes256_mini.wdb tb_aes256_mini.vcd
 cp ../vectors.hex .
-xvlog ../../src/aes256_mini_sbox.v ../../src/aes256_mini.v ../tb_aes256_mini.v > xvlog.out
+xvlog ../../src/aes256_mini_sbox.v ../../src/aes256_mini_ctrl.v ../../src/aes256_mini_state.v \
+      ../../src/aes256_mini_keysched.v ../../src/aes256_mini_datapath.v ../../src/aes256_mini.v \
+      ../tb_aes256_mini.v > xvlog.out
 xelab -debug typical --timescale 1ns/1ps tb_aes256_mini -s tb_aes256_mini > xelab.out
 
 # simulation control script

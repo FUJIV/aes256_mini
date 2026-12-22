@@ -1,0 +1,16 @@
+# Register correspondence for the formal equivalence check (verif/run_equiv.sh)
+#   <register in the refactored RTL (flattened name)>  <register in verif/golden>
+# Storage arrays: "<mem>[*]" maps every element (index kept).
+u_ctrl.phase_r      phase_r
+u_ctrl.byte_r       byte_r
+u_ctrl.tap_r        tap_r
+u_ctrl.bitcnt_r     bit_r
+u_ctrl.round_r      rnd_r
+u_ctrl.encrypt_r    enc_r
+u_dp.acc_r          acc_r
+u_key.t_r           tmp_r
+d_out_r             d_out_r
+d_out_valid_r       d_out_valid_r
+u_state.srl[*]      st_mem[*]
+u_key.ram_even[*]   ke_mem[*]
+u_key.ram_odd[*]    ko_mem[*]

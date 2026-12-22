@@ -1,0 +1,219 @@
+{
+ "signal": [
+  {
+   "name": "clk",
+   "wave": "p......."
+  },
+  [
+   "ctrl",
+   {
+    "name": "phase",
+    "wave": "2.......",
+    "data": [
+     "INIT"
+    ]
+   },
+   {
+    "name": "round",
+    "wave": "2.......",
+    "data": [
+     "0"
+    ]
+   },
+   {
+    "name": "byte_idx",
+    "wave": "2...2...",
+    "data": [
+     "0",
+     "1"
+    ]
+   },
+   {
+    "name": "tap",
+    "wave": "22222222",
+    "data": [
+     "0",
+     "1",
+     "2",
+     "3",
+     "0",
+     "1",
+     "2",
+     "3"
+    ]
+   },
+   {
+    "name": "mc_bit",
+    "wave": "x.......",
+    "data": []
+   }
+  ],
+  [
+   "u_state",
+   {
+    "name": "rd_pos",
+    "wave": "3x..3x..",
+    "data": [
+     "15",
+     "15"
+    ]
+   },
+   {
+    "name": "state_byte",
+    "wave": "3x..3x..",
+    "data": [
+     "00",
+     "11"
+    ]
+   }
+  ],
+  [
+   "u_sbox",
+   {
+    "name": "sbox_in ←",
+    "wave": "x.4x..4x",
+    "data": [
+     "key_byte",
+     "key_byte"
+    ]
+   },
+   {
+    "name": "sbox_in",
+    "wave": "x.4x..4x",
+    "data": [
+     "1d",
+     "1e"
+    ]
+   },
+   {
+    "name": "sbox_inv",
+    "wave": "x.0x..0x"
+   },
+   {
+    "name": "sbox_out",
+    "wave": "x.4x..4x",
+    "data": [
+     "a4",
+     "72"
+    ]
+   }
+  ],
+  [
+   "u_key",
+   {
+    "name": "rd_slot",
+    "wave": "x.55x.55",
+    "data": [
+     "src 29",
+     "slot 0",
+     "src 30",
+     "slot 1"
+    ]
+   },
+   {
+    "name": "key_byte",
+    "wave": "x.55x.55",
+    "data": [
+     "1d",
+     "00",
+     "1e",
+     "01"
+    ]
+   },
+   {
+    "name": "t ←",
+    "wave": "x.5x..5x",
+    "data": [
+     "S(key)^01",
+     "S(key)"
+    ]
+   },
+   {
+    "name": "t_capture",
+    "wave": "0.10..10"
+   },
+   {
+    "name": "t_r",
+    "wave": "x..5x..5",
+    "data": [
+     "a5",
+     "72"
+    ]
+   },
+   {
+    "name": "slot_write",
+    "wave": "0..10..1"
+   }
+  ],
+  [
+   "u_dp",
+   {
+    "name": "x = operand ←",
+    "wave": "7x..7x..",
+    "data": [
+     "state_byte",
+     "state_byte"
+    ]
+   },
+   {
+    "name": "x",
+    "wave": "7x..7x..",
+    "data": [
+     "00",
+     "11"
+    ]
+   },
+   {
+    "name": "add_en",
+    "wave": "10..10.."
+   },
+   {
+    "name": "acc_next = f(a, x)",
+    "wave": "77..77..",
+    "data": [
+     "0⊕x",
+     "a",
+     "0⊕x",
+     "a"
+    ]
+   },
+   {
+    "name": "acc_next",
+    "wave": "7...7...",
+    "data": [
+     "00",
+     "11"
+    ]
+   },
+   {
+    "name": "ark_en",
+    "wave": "x..1x..1"
+   },
+   {
+    "name": "result",
+    "wave": "x..7x..7",
+    "data": [
+     "00",
+     "10"
+    ]
+   }
+  ],
+  [
+   "write",
+   {
+    "name": "byte_done",
+    "wave": "0..10..1"
+   },
+   {
+    "name": "state_shift",
+    "wave": "0..10..1"
+   }
+  ]
+ ],
+ "head": {
+  "text": "INIT（暗号化）: 状態 ⊕ rk[0]、同時に鍵を前向き展開（rk[0] → rk[2]）"
+ },
+ "config": {
+  "hscale": 2
+ }
+}
